@@ -41,6 +41,14 @@
 #include <sys/stat.h>
 #include <errno.h>
 
+// setenv() mutates `environ` (glibc/musl reallocate it), so the envp
+// captured at main() goes stale and execve(..., envp) drops every
+// variable set in this process -- including SMOL_STUB_PATH /
+// SMOL_CACHE_KEY, without which the extracted node cannot find the
+// VFS payload and degrades to bare node. Exec with the LIVE
+// environment instead.
+extern char **environ;
+
 #ifdef __linux__
 #include <elf.h>
 #endif
@@ -70,7 +78,7 @@
 /**
  * Extract and execute compressed binary
  */
-static int extract_and_execute(int self_fd, const char *exe_path, int argc, char *argv[], char *envp[],
+static int extract_and_execute(int self_fd, const char *exe_path, int argc, char *argv[],
                                 update_config_t *update_config) {
     int exit_code = 1;
     unsigned char *compressed_data = NULL;
@@ -246,7 +254,7 @@ static int extract_and_execute(int self_fd, const char *exe_path, int argc, char
         // Forward all command line arguments.
         argv[0] = output_path;
         DEBUG_LOG("Calling execve()...\n");
-        execve(output_path, argv, envp);
+        execve(output_path, argv, environ);
 
         fprintf(stderr, "Error: Failed to execute cached binary: %s\n", strerror(errno));
         return 1;
@@ -348,7 +356,7 @@ static int extract_and_execute(int self_fd, const char *exe_path, int argc, char
     // Retry execve on ETXTBSY — Docker/overlay2 may not have released the write
     // reference even after fsync+close. Brief retries resolve this race condition.
     for (int attempt = 0; attempt < 5; attempt++) {
-        execve(output_path, argv, envp);
+        execve(output_path, argv, environ);
         if (errno != ETXTBSY || attempt == 4) break;
         usleep(10000 * (attempt + 1));  // 10ms, 20ms, 30ms, 40ms
     }
@@ -365,7 +373,7 @@ cleanup:
     return exit_code;
 }
 
-int main(int argc, char *argv[], char *envp[]) {
+int main(int argc, char *argv[]) {
     char exe_path[1024];
     int self_fd = -1;
     int exit_code = 1;
@@ -417,7 +425,7 @@ int main(int argc, char *argv[], char *envp[]) {
     DEBUG_LOG("Executable path (for metadata): %s\n", exe_path);
 
     // Extract and execute with forwarded arguments.
-    exit_code = extract_and_execute(self_fd, exe_path, argc, argv, envp, &update_config);
+    exit_code = extract_and_execute(self_fd, exe_path, argc, argv, &update_config);
 
     close(self_fd);
     return exit_code;
