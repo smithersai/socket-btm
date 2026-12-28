@@ -67,38 +67,44 @@ export function findInventoryDrift(repoRoot: string): string[] {
   if (!isMigrationManifest(parsed)) {
     return [`invalid ${MANIFEST_PATH} structure`]
   }
+  if (parsed.entries.length === 0) {
+    return [`empty ${MANIFEST_PATH} inventory`]
+  }
+  const seen = new Set<string>()
+  const drift: string[] = []
+  for (const { sourcePath } of parsed.entries) {
+    if (seen.has(sourcePath)) {
+      drift.push(`duplicate entry: ${sourcePath}`)
+    }
+    seen.add(sourcePath)
+  }
   const packagesPath = path.join(repoRoot, 'packages')
   if (!existsSync(packagesPath)) {
     // The drop landed (refactor(btm)!: 40b7e82a) — packages/ is gone, so the
     // manifest is the frozen relocation record: every entry must acknowledge
     // its source removal or the record misstates what this repo still owns.
-    return parsed.entries
-      .filter(entry => entry.removalStatus !== 'removed')
-      .map(
-        entry =>
-          `entry ${entry.sourcePath} says removalStatus ${JSON.stringify(entry.removalStatus)} but its source directory no longer exists — mark it removed`,
-      )
-      .toSorted()
+    for (const { removalStatus, sourcePath } of parsed.entries) {
+      if (removalStatus !== 'removed') {
+        drift.push(
+          `entry ${sourcePath} says removalStatus ${JSON.stringify(removalStatus)} but its source directory no longer exists — mark it removed`,
+        )
+      }
+    }
+    return [...new Set(drift)].toSorted()
   }
-  const expected = readdirSync(packagesPath, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
-    .map(entry => `packages/${entry.name}`)
-    .toSorted()
-  const actual = parsed.entries.map(entry => entry.sourcePath).toSorted()
-  const drift: string[] = []
-  for (let i = 0, { length } = expected; i < length; i += 1) {
-    const sourcePath = expected[i]!
-    if (!actual.includes(sourcePath)) {
+  const expected = new Set(
+    readdirSync(packagesPath, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => `packages/${entry.name}`),
+  )
+  for (const sourcePath of expected) {
+    if (!seen.has(sourcePath)) {
       drift.push(`missing entry: ${sourcePath}`)
     }
   }
-  for (let i = 0, { length } = actual; i < length; i += 1) {
-    const sourcePath = actual[i]!
-    if (!expected.includes(sourcePath)) {
+  for (const sourcePath of seen) {
+    if (!expected.has(sourcePath)) {
       drift.push(`unknown entry: ${sourcePath}`)
-    }
-    if (actual.indexOf(sourcePath) !== actual.lastIndexOf(sourcePath)) {
-      drift.push(`duplicate entry: ${sourcePath}`)
     }
   }
   return [...new Set(drift)].toSorted()

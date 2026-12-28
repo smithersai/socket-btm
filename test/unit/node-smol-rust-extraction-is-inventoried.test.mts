@@ -47,6 +47,16 @@ test('findInventoryDrift: reports missing, unknown, and duplicate entries', () =
   ])
 })
 
+test('findInventoryDrift: frozen inventory cannot be empty or double count a removal', () => {
+  const root = makeRepo()
+  writeManifest(root, [], 'removed')
+  expect(findInventoryDrift(root)).toHaveLength(1)
+  writeManifest(root, ['packages/decmpfs', 'packages/decmpfs'], 'removed')
+  expect(findInventoryDrift(root)).toEqual([
+    'duplicate entry: packages/decmpfs',
+  ])
+})
+
 test('findInventoryDrift: absent packages/ requires every entry removed', () => {
   const root = makeRepo()
   writeManifest(root, ['packages/node-smol-builder'])
